@@ -51,6 +51,8 @@ pub struct SnsParams {
     pub speed: FloatParam,
     #[id = "pitch"]
     pub pitch: FloatParam,
+    #[id = "formant"]
+    pub formant: FloatParam,
 }
 
 impl Default for SnsParams {
@@ -78,6 +80,10 @@ impl Default for SnsParams {
             )
             .with_unit("x")
             .with_value_to_string(formatters::v2s_f32_rounded(2)),
+            formant: FloatParam::new("Formant", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 })
+                .with_step_size(0.1)
+                .with_unit(" st")
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
             pitch: FloatParam::new("Pitch", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 })
                 .with_step_size(0.1)
                 .with_unit(" st")
@@ -220,8 +226,12 @@ impl Plugin for SpeakNSpell {
             }
 
             let gain = self.params.gain.smoothed.next();
-            let speed = self.params.speed.smoothed.next();
-            let pitch = self.pitch_ratio * 2f32.powf(self.params.pitch.smoothed.next() / 12.0);
+            // Formant shift runs the chip faster or slower (moving its formants) and divides
+            // speed and pitch by the same factor, so only the formants change.
+            let formant = 2f32.powf(self.params.formant.smoothed.next() / 12.0);
+            self.resampler.set_rate_scale(formant);
+            let speed = self.params.speed.smoothed.next() / formant;
+            let pitch = self.pitch_ratio * 2f32.powf(self.params.pitch.smoothed.next() / 12.0) / formant;
             let voice = &mut self.voice;
             let s = self.resampler.next(|| voice.next_chip_sample(rom, speed, pitch)) * gain * HEADROOM;
             for sample in channels {

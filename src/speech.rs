@@ -101,6 +101,7 @@ pub struct Resampler {
     table: Vec<[f32; TAPS]>,
     hist: [f32; TAPS],
     frac: f64,
+    base_step: f64,
     step: f64,
 }
 
@@ -125,7 +126,8 @@ impl Resampler {
                 row[j] = (t / sum) as f32;
             }
         }
-        Self { table, hist: [0.0; TAPS], frac: 0.0, step: CHIP_RATE as f64 / host_rate as f64 }
+        let base_step = CHIP_RATE as f64 / host_rate as f64;
+        Self { table, hist: [0.0; TAPS], frac: 0.0, base_step, step: base_step }
     }
 
     pub fn reset(&mut self) {
@@ -133,7 +135,13 @@ impl Resampler {
         self.frac = 0.0;
     }
 
-    /// `source` is called once per 8 kHz sample needed.
+    /// Run the chip `factor` times faster than its native 8 kHz. Used for formant shift: the
+    /// caller divides speed and pitch by the same factor, so only the formants move.
+    pub fn set_rate_scale(&mut self, factor: f32) {
+        self.step = self.base_step * factor as f64;
+    }
+
+    /// `source` is called once per chip sample needed.
     #[inline]
     pub fn next(&mut self, mut source: impl FnMut() -> f32) -> f32 {
         self.frac += self.step;
@@ -227,5 +235,71 @@ impl Voice {
             self.pos += 1;
         }
         s as f32 / 32768.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{rom, vsm::Vocabulary};
+
+    /// Render text through the voice + resampler at 48 kHz with a formant factor; return the
+    /// number of output samples until the voice finishes.
+    fn rendered_len(formant: f32) -> usize {
+        let vocab = Vocabulary::parse(rom::load()).unwrap();
+        let mut voice = Voice::default();
+        voice.script.build(&vocab, "colour honour");
+        voice.start();
+        let mut rs = Resampler::new(48000.0);
+        rs.set_rate_scale(formant);
+        let mut n = 0;
+        while voice.is_active() && n < 48000 * 10 {
+            rs.next(|| voice.next_chip_sample(&vocab.rom, 1.0 / formant, 1.0 / formant));
+            n += 1;
+        }
+        n
+    }
+
+    #[test]
+    fn formant_shift_keeps_duration() {
+        let base = rendered_len(1.0) as f32;
+        for f in [0.5f32, 2.0] {
+            let r = rendered_len(f) as f32 / base;
+            assert!((0.98..1.02).contains(&r), "formant {f}: length ratio {r}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod formant_probe {
+    use super::*;
+    use crate::{rom, vsm::Vocabulary};
+
+    fn render(formant: f32) -> Vec<f32> {
+        let vocab = Vocabulary::parse(rom::load()).unwrap();
+        let mut voice = Voice::default();
+        voice.script.build(&vocab, "colour honour");
+        voice.start();
+        let mut rs = Resampler::new(48000.0);
+        rs.set_rate_scale(formant);
+        let mut out = Vec::new();
+        while voice.is_active() && out.len() < 48000 * 10 {
+            out.push(rs.next(|| voice.next_chip_sample(&vocab.rom, 1.0 / formant, 1.0 / formant)));
+        }
+        out
+    }
+
+    fn zero_crossings_per_s(x: &[f32]) -> f32 {
+        let zc = x.windows(2).filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0)).count();
+        zc as f32 / (x.len() as f32 / 48000.0)
+    }
+
+    #[test]
+    fn formant_moves_spectrum() {
+        let base = zero_crossings_per_s(&render(1.0));
+        let up = zero_crossings_per_s(&render(1.5));
+        let ratio = up / base;
+        println!("zero crossings/s: base {base:.0}, formant x1.5 {up:.0}, ratio {ratio:.2}");
+        assert!((1.25..1.75).contains(&ratio), "ratio {ratio}");
     }
 }
