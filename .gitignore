@@ -1,0 +1,5 @@
+/target
+# ROM dumps are personal property: never commit them
+/roms/
+*.zip
+/renders/
