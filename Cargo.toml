@@ -18,3 +18,7 @@ nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
 [profile.release]
 lto = "thin"
 strip = "symbols"
+
+# Local fixes to nih_plug_egui's resizing and Windows keyboard focus; see vendor/nih_plug_egui/README.md.
+[patch."https://github.com/robbert-vdh/nih-plug.git"]
+nih_plug_egui = { path = "vendor/nih_plug_egui" }
