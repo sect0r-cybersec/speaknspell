@@ -1,134 +1,125 @@
 <#
 .SYNOPSIS
-    Installs (or removes) the Speak n Spell CLAP and VST3 plugins in the standard Windows locations.
+    Installs or removes the Speak n Spell CLAP and/or VST3 plugin on Windows.
 
 .DESCRIPTION
-    System-wide (default, asks for admin):
-        CLAP  %CommonProgramFiles%\CLAP                 (CLAP spec, include/clap/entry.h)
-        VST3  %CommonProgramFiles%\VST3                 (Steinberg "Plug-in Locations")
-    Per-user (-PerUser, no admin):
-        CLAP  %LOCALAPPDATA%\Programs\Common\CLAP
-        VST3  %LOCALAPPDATA%\Programs\Common\VST3
+    Default folders:
+                    All users (default, asks for admin)     Current user (-PerUser)
+        CLAP        %CommonProgramFiles%\CLAP               %LOCALAPPDATA%\Programs\Common\CLAP
+        VST3        %CommonProgramFiles%\VST3               %LOCALAPPDATA%\Programs\Common\VST3
+    Sources: CLAP spec (include/clap/entry.h) and Steinberg's "Plug-in Locations" page.
 
-    The bundles are taken from this script's folder (a packaged zip) or ..\target\bundled (the repo).
-    The voice ROM is compiled into the plugin, so there are no other files to install.
+    Bundles are taken from this script's folder or from target\bundled.
 
 .EXAMPLE
-    .\install.ps1                 # system-wide
-    .\install.ps1 -PerUser        # current user only
-    .\install.ps1 -Uninstall      # remove the system-wide install
-    .\install.ps1 -DryRun         # show what would happen
+    .\install.ps1                              # both formats, all users
+    .\install.ps1 -Format CLAP                 # CLAP only
+    .\install.ps1 -PerUser                     # current user, no admin
+    .\install.ps1 -Vst3Dir 'D:\Plugins\VST3'   # your own folder
+    .\install.ps1 -Uninstall                   # remove
+    .\install.ps1 -DryRun                      # show what would happen
 #>
 [CmdletBinding()]
 param(
+    [ValidateSet('Both', 'CLAP', 'VST3')]
+    [string]$Format = 'Both',
     [switch]$PerUser,
+    # Install into these folders instead of the defaults.
+    [string]$ClapDir,
+    [string]$Vst3Dir,
     [switch]$Uninstall,
     [switch]$DryRun,
     # Wait for Enter before exiting (used for the elevated window so its output stays readable).
-    [switch]$Pause,
-    # Install under <Root>\CLAP and <Root>\VST3 instead of the standard folders (for testing).
-    [string]$Root
+    [switch]$Pause
 )
 
 $ErrorActionPreference = 'Stop'
+$Name = 'Speak n Spell'
 
-function Exit-Installer([int]$code) {
+function Exit-Script([int]$code) {
     if ($Pause) { Read-Host 'Press Enter to close' | Out-Null }
     exit $code
 }
-$Name = 'Speak n Spell'
-$Bundles = @(
-    @{ Format = 'CLAP'; Item = "$Name.clap" },
-    @{ Format = 'VST3'; Item = "$Name.vst3" }
-)
 
-function Get-PluginRoot {
-    if ($Root) { return $Root }
+function Get-DefaultDir([string]$fmt) {
     if ($PerUser) {
-        return Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Common'
+        return Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "Programs\Common\$fmt"
     }
-    # 64-bit Common Files even if this runs in a 32-bit PowerShell.
-    if ($env:CommonProgramW6432) { return $env:CommonProgramW6432 }
-    return $env:CommonProgramFiles
+    # 64-bit Common Files, even from a 32-bit PowerShell.
+    $common = if ($env:CommonProgramW6432) { $env:CommonProgramW6432 } else { $env:CommonProgramFiles }
+    return Join-Path $common $fmt
 }
 
-function Get-SourceDir {
-    foreach ($dir in @($PSScriptRoot, (Join-Path $PSScriptRoot '..\target\bundled'))) {
-        if (Test-Path -LiteralPath (Join-Path $dir "$Name.clap")) { return (Resolve-Path -LiteralPath $dir).Path }
-    }
-    throw "Could not find '$Name.clap'. Build it first with: cargo xtask bundle speak_n_spell --release"
+$plan = @()
+if ($Format -in 'Both', 'CLAP') {
+    $dir = if ($ClapDir) { $ClapDir } else { Get-DefaultDir 'CLAP' }
+    $plan += [pscustomobject]@{ Format = 'CLAP'; Item = "$Name.clap"; Dir = $dir; Custom = [bool]$ClapDir }
+}
+if ($Format -in 'Both', 'VST3') {
+    $dir = if ($Vst3Dir) { $Vst3Dir } else { Get-DefaultDir 'VST3' }
+    $plan += [pscustomobject]@{ Format = 'VST3'; Item = "$Name.vst3"; Dir = $dir; Custom = [bool]$Vst3Dir }
 }
 
-function Test-Admin {
-    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-    return (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
+Write-Host ("{0} {1}" -f $(if ($Uninstall) { 'Removing' } else { 'Installing' }), $Name)
+foreach ($p in $plan) { Write-Host ("  {0,-4}  {1}" -f $p.Format, (Join-Path $p.Dir $p.Item)) }
+if ($DryRun) { Write-Host 'Dry run: nothing changed.'; Exit-Script 0 }
 
-$pluginRoot = Get-PluginRoot
-$scope = if ($Root) { "custom root $Root" } elseif ($PerUser) { 'current user' } else { 'all users' }
-$action = if ($Uninstall) { 'Removing' } else { 'Installing' }
-Write-Host "$action $Name ($scope)"
-
-$plan = foreach ($b in $Bundles) {
-    [pscustomobject]@{
-        Format = $b.Format
-        Item   = $b.Item
-        Dest   = Join-Path (Join-Path $pluginRoot $b.Format) $b.Item
-    }
-}
-$plan | ForEach-Object { Write-Host ("  {0,-4}  {1}" -f $_.Format, $_.Dest) }
-
-if ($DryRun) { Write-Host 'Dry run: nothing changed.'; return }
-
-# System-wide writes need admin: relaunch elevated (UAC prompt) and pass the same switches on.
-if (-not $Root -and -not $PerUser -and -not (Test-Admin)) {
+# Writing under Program Files needs admin: relaunch elevated with the same options.
+$needsAdmin = $plan | Where-Object { -not $_.Custom -and -not $PerUser }
+$isAdmin = (New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($needsAdmin -and -not $isAdmin) {
     Write-Host 'Administrator rights are needed for an all-users install. Asking Windows for permission...'
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Format', $Format, '-Pause')
+    if ($ClapDir) { $argList += @('-ClapDir', "`"$ClapDir`"") }
+    if ($Vst3Dir) { $argList += @('-Vst3Dir', "`"$Vst3Dir`"") }
     if ($Uninstall) { $argList += '-Uninstall' }
-    $argList += '-Pause'
     try {
-        $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs -Wait -PassThru
+        $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs -Wait -PassThru
     } catch {
-        Write-Host 'Permission was not granted. To install without admin rights, run Install (current user).cmd instead.' -ForegroundColor Yellow
-        exit 1
+        Write-Host 'Permission was not granted. Use -PerUser to install without admin rights.' -ForegroundColor Yellow
+        Exit-Script 1
     }
-    exit $p.ExitCode
+    Exit-Script $proc.ExitCode
+}
+
+$source = $null
+if (-not $Uninstall) {
+    foreach ($d in @($PSScriptRoot, (Join-Path $PSScriptRoot 'target\bundled'))) {
+        if ($plan | Where-Object { Test-Path -LiteralPath (Join-Path $d $_.Item) }) { $source = $d; break }
+    }
+    if (-not $source) {
+        Write-Host "Could not find the plugin. Build it first: cargo xtask bundle speak_n_spell --release" -ForegroundColor Red
+        Exit-Script 1
+    }
 }
 
 $failed = $false
-foreach ($entry in $plan) {
+foreach ($p in $plan) {
+    $dest = Join-Path $p.Dir $p.Item
     try {
-        if (Test-Path -LiteralPath $entry.Dest) {
-            Remove-Item -LiteralPath $entry.Dest -Recurse -Force
+        if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+        if ($Uninstall) { Write-Host "  removed  $dest"; continue }
+        $src = Join-Path $source $p.Item
+        New-Item -ItemType Directory -Force -Path $p.Dir | Out-Null
+        Copy-Item -LiteralPath $src -Destination $dest -Recurse -Force
+        $srcBin, $dstBin = $src, $dest
+        if ($p.Format -eq 'VST3') {
+            $srcBin = Join-Path $src "Contents\x86_64-win\$($p.Item)"
+            $dstBin = Join-Path $dest "Contents\x86_64-win\$($p.Item)"
         }
-        if ($Uninstall) {
-            Write-Host "  removed  $($entry.Dest)"
-            continue
-        }
-        $src = Join-Path (Get-SourceDir) $entry.Item
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $entry.Dest) | Out-Null
-        Copy-Item -LiteralPath $src -Destination $entry.Dest -Recurse -Force
-
-        # Check the plugin binary arrived intact.
-        $srcBin = if ($entry.Format -eq 'VST3') { Join-Path $src "Contents\x86_64-win\$($entry.Item)" } else { $src }
-        $dstBin = if ($entry.Format -eq 'VST3') { Join-Path $entry.Dest "Contents\x86_64-win\$($entry.Item)" } else { $entry.Dest }
         if ((Get-FileHash -LiteralPath $srcBin).Hash -ne (Get-FileHash -LiteralPath $dstBin).Hash) {
-            throw "copied file does not match the original"
+            throw 'copied file does not match the original'
         }
-        Write-Host "  ok       $($entry.Dest)"
-    } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-        Write-Host "  FAILED   $($entry.Dest): $($_.Exception.Message)" -ForegroundColor Red
-        Write-Host '           If a DAW is open with the plugin loaded, close it and run this again.' -ForegroundColor Red
-        $failed = $true
+        Write-Host "  ok       $dest"
     } catch {
-        Write-Host "  FAILED   $($entry.Dest): $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "  FAILED   $dest`: $($_.Exception.Message)" -ForegroundColor Red
+        if ($_.Exception -is [System.IO.IOException]) {
+            Write-Host '           If a DAW has the plugin loaded, close it and run this again.' -ForegroundColor Red
+        }
         $failed = $true
     }
 }
-
-if ($failed) { Exit-Installer 1 }
-if (-not $Uninstall) {
-    Write-Host ''
-    Write-Host 'Done. Rescan plugins in your DAW to pick it up.'
-}
-Exit-Installer 0
+if ($failed) { Exit-Script 1 }
+if (-not $Uninstall) { Write-Host "`nDone. Rescan plugins in your DAW." }
+Exit-Script 0

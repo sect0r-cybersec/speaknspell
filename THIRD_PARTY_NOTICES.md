@@ -1,5 +1,10 @@
 # Third-party notices
 
+## nih_plug_egui
+
+`vendor/nih_plug_egui` is a modified copy of nih-plug's `nih_plug_egui`, Copyright (c) 2022-2024
+Robbert van der Helm, under the ISC licence in `vendor/nih_plug_egui/LICENSE`.
+
 ## MAME TMS5110 emulation
 
 `src/tms5100.rs` is a port of MAME's `src/devices/sound/tms5110.cpp` (copyright-holders: Frank

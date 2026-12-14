@@ -9,8 +9,9 @@ the 1978 UK Speak & Spell, using a dump of the toy's voice ROMs.
   letter by letter, as the toy does it. `#1` to `#39` insert the ROM's phrase clips.
 - A MIDI note plays the whole phrase. Note 60 (C5 in FL Studio, C3 in Ableton) is the original
   pitch, and other notes transpose it.
-- The knobs are Gain, Speed and Pitch. Speed and pitch are independent of each other.
-- Drag the bottom-right corner to resize the window.
+- The knobs are Gain, Speed, Pitch and Formant, and each one works independently of the others.
+  Ctrl-click or double-click a knob to reset it.
+- To change the window size, click SIZE (75 to 150%) or drag the bottom-right corner.
 
 ## ROMs
 
@@ -27,14 +28,29 @@ The ROMs aren't included. Dump your own unit's two voice ROMs into `roms/`:
 cargo xtask bundle speak_n_spell --release
 ```
 
-Then double-click `installer\Install.cmd`. It installs to `Common Files\CLAP` and
-`Common Files\VST3`, after a Windows admin prompt. `Install (current user).cmd` needs no admin.
+Then run the install script for your platform. Both formats go to the standard folders by default.
+
+```powershell
+.\install.ps1                      # Windows, all users (admin prompt)
+.\install.ps1 -Format CLAP -PerUser
+.\install.ps1 -Vst3Dir D:\Plugins  # pick your own folder
+```
+
+```bash
+./install.sh                        # macOS / Linux, system folders (sudo)
+./install.sh --format vst3 --user
+./install.sh --clap-dir ~/plugins   # pick your own folder
+```
+
+Add `-Uninstall` / `--uninstall` to remove it, or `-DryRun` / `--dry-run` to see what it would do.
 
 ## Credits
 
 The chip emulation is ported from MAME's `tms5110` (BSD-3-Clause). See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). It is built with
 [nih-plug](https://github.com/robbert-vdh/nih-plug) (ISC). The VST3 bindings are GPLv3.
+`vendor/nih_plug_egui` holds a patched copy that fixes resizing on scaled displays and keyboard
+input on Windows; see its README.
 
 This is an unofficial fan project, not affiliated with Texas Instruments. Speak & Spell is their
 trademark.
