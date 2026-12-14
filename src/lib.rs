@@ -24,6 +24,8 @@ pub struct Shared {
     pub say_requests: AtomicU32,
     /// Phrase index to audition (0-based), or -1.
     pub audition: AtomicI32,
+    /// Word to preview (index into `vocab.words`), or -1.
+    pub preview_word: AtomicI32,
     pub vocab: Arc<Vocabulary>,
 }
 
@@ -103,6 +105,7 @@ impl Default for SpeakNSpell {
                 speaking: AtomicBool::new(false),
                 say_requests: AtomicU32::new(0),
                 audition: AtomicI32::new(-1),
+                preview_word: AtomicI32::new(-1),
                 vocab,
             }),
             voice: Voice::default(),
@@ -193,6 +196,14 @@ impl Plugin for SpeakNSpell {
             self.seen_say_requests = requests;
             self.pitch_ratio = 1.0;
             self.start_text();
+        }
+        let preview = self.shared.preview_word.swap(-1, Ordering::Relaxed);
+        if preview >= 0 {
+            if let Some(word) = self.shared.vocab.words.get(preview as usize) {
+                self.voice.script.single(word.addr, &word.spelling);
+                self.pitch_ratio = 1.0;
+                self.voice.start();
+            }
         }
         let audition = self.shared.audition.swap(-1, Ordering::Relaxed);
         if audition >= 0 {

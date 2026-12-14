@@ -40,6 +40,10 @@ pub fn default_state() -> Arc<EguiState> {
 struct EditorState {
     text: String,
     grunge: Option<egui::TextureHandle>,
+    /// Showing the word-list page instead of the controls.
+    words_page: bool,
+    /// Which of the ROM's four lists is shown.
+    word_list: usize,
 }
 
 /// Strength of the grunge overlay on the red and yellow plastic. egui blends alpha more heavily
@@ -74,7 +78,7 @@ pub fn create(params: Arc<SnsParams>, shared: Arc<Shared>) -> Option<Box<dyn Edi
     let egui_state = params.editor_state.clone();
     create_egui_editor(
         params.editor_state.clone(),
-        EditorState { text: init_text, grunge: None },
+        EditorState { text: init_text, grunge: None, words_page: false, word_list: 0 },
         move |ctx, state| {
             // Each time the window opens it gets a new egui context, so upload the texture again.
             // (Keeping the old handle left the CLAP editor without its texture after reopening.)
@@ -209,6 +213,27 @@ fn draw(
     painter.circle_filled(led, 7.0, if speaking { Color32::from_rgb(0xff, 0x4d, 0x3d) } else { Color32::from_rgb(0x4a, 0x14, 0x10) });
     painter.text(pos2(led_x, bar.center().y + 14.0), Align2::CENTER_CENTER, "MIDI", FontId::proportional(11.0), Color32::from_gray(0xbd));
 
+    // Top-right corner opens the word list (and closes it again).
+    let corner = Rect::from_min_max(pos2(full.max.x - 110.0, full.min.y), pos2(full.max.x, full.min.y + 90.0));
+    let corner_resp = ui.interact(corner, ui.id().with("words-corner"), Sense::click());
+    let icon = pos2(case.max.x - 40.0, case.min.y + 9.0);
+    let icon_col = if corner_resp.hovered() || state.words_page {
+        Color32::from_rgb(0xff, 0xe6, 0xa8)
+    } else {
+        Color32::from_rgba_unmultiplied(0xf1, 0xcf, 0xc6, 150)
+    };
+    for i in 0..3 {
+        let y = icon.y - 4.0 + i as f32 * 4.0;
+        painter.line_segment([pos2(icon.x - 8.0, y), pos2(icon.x + 8.0, y)], Stroke::new(1.6, icon_col));
+    }
+    if corner_resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if corner_resp.clicked() {
+        state.words_page = !state.words_page;
+    }
+    corner_resp.on_hover_text(if state.words_page { "Back to the controls" } else { "Words in the ROM" });
+
     // Blue panel and yellow tray
     let panel = Rect::from_min_max(pos2(inner.min.x, bar.max.y + 14.0), pos2(inner.max.x, inner.max.y - footer_h - 14.0));
     painter.rect_filled(panel, 22, BLUE);
@@ -220,6 +245,10 @@ fn draw(
         grunge_overlay(&painter, tray, 14, tex);
     }
     let content = Rect::from_min_max(pos2(tray.min.x + 18.0, tray.min.y + 14.0), pos2(tray.max.x - 18.0, tray.max.y - 14.0));
+    if state.words_page {
+        draw_word_page(ui, &painter, content, state, params, shared);
+        return;
+    }
 
     // Row 1: phrase box + SAY IT
     let say = Rect::from_min_size(pos2(content.max.x - 118.0, content.min.y), vec2(118.0, 72.0));
@@ -301,6 +330,72 @@ fn draw(
         });
     });
 
+}
+
+/// Every word in the ROM, in its four lists. Clicking a word loads it into the text box and
+/// speaks it.
+fn draw_word_page(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    content: Rect,
+    state: &mut EditorState,
+    params: &SnsParams,
+    shared: &Shared,
+) {
+    let vocab = &shared.vocab;
+    let header_h = 24.0;
+    painter.text(pos2(content.min.x, content.min.y + header_h / 2.0), Align2::LEFT_CENTER, "WORD LIST", FontId::proportional(13.0), LABEL);
+
+    // List tabs
+    let mut x = content.min.x + 96.0;
+    for (i, list) in vocab.lists.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(x, content.min.y), vec2(92.0, header_h));
+        let resp = ui.interact(r, ui.id().with(("word-list-tab", i)), Sense::click());
+        let fill = if state.word_list == i { RED } else if resp.hovered() { BLUE_LIGHT } else { BLUE };
+        painter.rect_filled(r, 12, fill);
+        painter.text(r.center(), Align2::CENTER_CENTER, format!("LIST {} ({})", i + 1, list.len()), FontId::proportional(12.0), Color32::from_rgb(0xf4, 0xef, 0xe6));
+        if resp.clicked() {
+            state.word_list = i;
+        }
+        x += 92.0 + 6.0;
+    }
+
+    // Back
+    let back = Rect::from_min_size(pos2(content.max.x - 70.0, content.min.y), vec2(70.0, header_h));
+    let back_resp = ui.interact(back, ui.id().with("word-list-back"), Sense::click());
+    painter.rect_filled(back, 12, if back_resp.hovered() { RED_LIGHT } else { RED });
+    painter.text(back.center(), Align2::CENTER_CENTER, "BACK", FontId::proportional(12.0), Color32::from_rgb(0xf6, 0xee, 0xe8));
+    if back_resp.clicked() {
+        state.words_page = false;
+    }
+
+    // Word keys: 8 columns, ROM order, filled down the rows.
+    let cols = 8;
+    let gap = 6.0;
+    let grid = Rect::from_min_max(pos2(content.min.x, content.min.y + header_h + 8.0), content.max);
+    let list = &vocab.lists[state.word_list.min(vocab.lists.len() - 1)];
+    let rows = list.len().div_ceil(cols);
+    let key_w = (grid.width() - gap * (cols - 1) as f32) / cols as f32;
+    let key_h = ((grid.height() - gap * (rows - 1) as f32) / rows as f32).min(28.0);
+    for (n, &wi) in list.iter().enumerate() {
+        let (row, col) = (n / cols, n % cols);
+        let r = Rect::from_min_size(
+            pos2(grid.min.x + col as f32 * (key_w + gap), grid.min.y + row as f32 * (key_h + gap)),
+            vec2(key_w, key_h),
+        );
+        let word = &vocab.words[wi];
+        let resp = ui.interact(r, ui.id().with(("word", wi)), Sense::click());
+        painter.rect_filled(r, 5, if resp.hovered() { Color32::from_rgb(0xfb, 0xe3, 0x8c) } else { YELLOW_CARD });
+        let label = String::from_utf8_lossy(&word.spelling);
+        painter.text(r.center(), Align2::CENTER_CENTER, &*label, FontId::monospace(12.0), INK);
+        if resp.clicked() {
+            state.text = label.to_lowercase();
+            if let Ok(mut t) = params.text.write() {
+                *t = state.text.clone();
+            }
+            shared.preview_word.store(wi as i32, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Aged filaments: some VFD cells burn dimmer than others (matches the design canvas).

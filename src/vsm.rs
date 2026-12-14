@@ -32,6 +32,8 @@ pub struct Vocabulary {
     pub phrases: Vec<u16>,
     /// All words, sorted by spelling for binary search.
     pub words: Vec<Word>,
+    /// The ROM's four word lists, in ROM order, as indices into `words`.
+    pub lists: Vec<Vec<usize>>,
 }
 
 #[derive(Debug)]
@@ -64,6 +66,7 @@ impl Vocabulary {
         phrases.extend_from_slice(&EXTRA_PHRASES);
 
         let mut words = Vec::new();
+        let mut list_spellings: Vec<Vec<Vec<u8>>> = vec![Vec::new(); 4];
         for level in 0..4 {
             let count = rom[level] as usize;
             let table = w(4 + 2 * level) as usize;
@@ -86,13 +89,23 @@ impl Vocabulary {
                 if addr == 1 || addr as usize >= ROM_SIZE {
                     return Err(VsmError::Malformed("bad speech pointer"));
                 }
+                list_spellings[level].push(spelling.clone());
                 words.push(Word { spelling, addr });
             }
         }
         words.sort_by(|a, b| a.spelling.cmp(&b.spelling));
         words.dedup_by(|a, b| a.spelling == b.spelling);
 
-        Ok(Self { rom, letters, phrases, words })
+        let lists = list_spellings
+            .iter()
+            .map(|l| {
+                l.iter()
+                    .filter_map(|sp| words.binary_search_by(|w| w.spelling.cmp(sp)).ok())
+                    .collect()
+            })
+            .collect();
+
+        Ok(Self { rom, letters, phrases, words, lists })
     }
 
     /// Case-insensitive lookup without allocating (safe on the audio thread).
@@ -120,5 +133,9 @@ mod tests {
         assert_eq!(v.phrases.len(), 39);
         assert_eq!(v.find_word(b"colour"), Some(0x1966));
         assert_eq!(v.find_word(b"COLOR"), None);
+        let sizes: Vec<usize> = v.lists.iter().map(|l| l.len()).collect();
+        assert_eq!(sizes, vec![54, 54, 64, 64]);
+        assert_eq!(v.words[v.lists[0][0]].spelling, b"COLOUR");
+        assert_eq!(v.words[v.lists[3][63]].spelling, b"YACHT");
     }
 }
