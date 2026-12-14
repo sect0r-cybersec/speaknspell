@@ -1,0 +1,231 @@
+//! Turns typed text into a script of VSM clips and plays it through the TMC0281 core,
+//! resampled from 8 kHz to the host rate. Nothing here allocates after construction.
+
+use crate::tms5100::{Tms5100, CHIP_RATE};
+use crate::vsm::Vocabulary;
+
+pub const DISPLAY_LEN: usize = 10;
+const MAX_ITEMS: usize = 512;
+/// Pauses between clips, in chip samples at speed 1.0.
+const LETTER_GAP: f32 = 0.08 * CHIP_RATE;
+const WORD_GAP: f32 = 0.16 * CHIP_RATE;
+
+#[derive(Clone, Copy)]
+struct Item {
+    addr: u16,
+    gap_after: f32,
+    display: [u8; DISPLAY_LEN],
+}
+
+const EMPTY_ITEM: Item = Item { addr: 0, gap_after: 0.0, display: [b' '; DISPLAY_LEN] };
+
+fn display_from(text: &[u8]) -> [u8; DISPLAY_LEN] {
+    let mut d = [b' '; DISPLAY_LEN];
+    // Show the tail of long words so the letter being spelt stays visible.
+    let start = text.len().saturating_sub(DISPLAY_LEN);
+    for (i, c) in text[start..].iter().enumerate() {
+        d[i] = c.to_ascii_uppercase();
+    }
+    d
+}
+
+pub struct Script {
+    items: [Item; MAX_ITEMS],
+    len: usize,
+}
+
+impl Default for Script {
+    fn default() -> Self {
+        Self { items: [EMPTY_ITEM; MAX_ITEMS], len: 0 }
+    }
+}
+
+impl Script {
+    fn push(&mut self, it: Item) {
+        if self.len < MAX_ITEMS {
+            self.items[self.len] = it;
+            self.len += 1;
+        }
+    }
+
+    /// Words found in the ROM are spoken whole; `#n` is phrase n; anything else is spelt.
+    pub fn build(&mut self, vocab: &Vocabulary, text: &str) {
+        self.len = 0;
+        for token in text.as_bytes().split(|c| !(c.is_ascii_alphanumeric() || *c == b'#')) {
+            if token.is_empty() {
+                continue;
+            }
+            if token[0] == b'#' {
+                let n = token[1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_digit())
+                    .fold(0usize, |acc, c| acc.saturating_mul(10).saturating_add((c - b'0') as usize));
+                if n >= 1 && n <= vocab.phrases.len() {
+                    let mut label = *b"PHRASE    ";
+                    let digits = [b'0' + (n / 10) as u8, b'0' + (n % 10) as u8];
+                    let ds: &[u8] = if n >= 10 { &digits } else { &digits[1..] };
+                    label[7..7 + ds.len()].copy_from_slice(ds);
+                    self.push(Item { addr: vocab.phrases[n - 1], gap_after: WORD_GAP, display: label });
+                }
+                continue;
+            }
+            if let Some(addr) = vocab.find_word(token) {
+                self.push(Item { addr, gap_after: WORD_GAP, display: display_from(token) });
+                continue;
+            }
+            let letters: usize = token.iter().filter(|c| c.is_ascii_alphabetic()).count();
+            let mut seen = 0;
+            for (i, c) in token.iter().enumerate() {
+                if !c.is_ascii_alphabetic() {
+                    continue;
+                }
+                seen += 1;
+                let addr = vocab.letters[(c.to_ascii_uppercase() - b'A') as usize];
+                let gap = if seen == letters { WORD_GAP } else { LETTER_GAP };
+                self.push(Item { addr, gap_after: gap, display: display_from(&token[..=i]) });
+            }
+        }
+    }
+
+    pub fn single(&mut self, addr: u16, display: &[u8]) {
+        self.len = 0;
+        self.push(Item { addr, gap_after: 0.0, display: display_from(display) });
+    }
+}
+
+/// Windowed-sinc interpolator, 16 taps x 256 phases, 8 kHz in -> host rate out.
+const TAPS: usize = 16;
+const PHASES: usize = 256;
+
+pub struct Resampler {
+    table: Vec<[f32; TAPS]>,
+    hist: [f32; TAPS],
+    frac: f64,
+    step: f64,
+}
+
+impl Resampler {
+    pub fn new(host_rate: f32) -> Self {
+        let ratio = (host_rate / CHIP_RATE).min(1.0);
+        let fc = 0.92 * ratio as f64;
+        let mut table = vec![[0f32; TAPS]; PHASES + 1];
+        for (p, row) in table.iter_mut().enumerate() {
+            let frac = p as f64 / PHASES as f64;
+            let mut sum = 0.0;
+            let mut tmp = [0f64; TAPS];
+            for (j, t) in tmp.iter_mut().enumerate() {
+                let x = (j as f64 - (TAPS / 2 - 1) as f64) - frac;
+                let s = if x.abs() < 1e-9 { 1.0 } else { (std::f64::consts::PI * x * fc).sin() / (std::f64::consts::PI * x * fc) };
+                let wpos = (x / (TAPS as f64 / 2.0)).clamp(-1.0, 1.0);
+                let w = 0.42 + 0.5 * (std::f64::consts::PI * wpos).cos() + 0.08 * (2.0 * std::f64::consts::PI * wpos).cos();
+                *t = s * w;
+                sum += *t;
+            }
+            for (j, t) in tmp.iter().enumerate() {
+                row[j] = (t / sum) as f32;
+            }
+        }
+        Self { table, hist: [0.0; TAPS], frac: 0.0, step: CHIP_RATE as f64 / host_rate as f64 }
+    }
+
+    pub fn reset(&mut self) {
+        self.hist = [0.0; TAPS];
+        self.frac = 0.0;
+    }
+
+    /// `source` is called once per 8 kHz sample needed.
+    #[inline]
+    pub fn next(&mut self, mut source: impl FnMut() -> f32) -> f32 {
+        self.frac += self.step;
+        while self.frac >= 1.0 {
+            self.frac -= 1.0;
+            self.hist.copy_within(1.., 0);
+            self.hist[TAPS - 1] = source();
+        }
+        let row = &self.table[(self.frac * PHASES as f64) as usize];
+        self.hist.iter().zip(row.iter()).map(|(a, b)| a * b).sum()
+    }
+}
+
+/// Plays a script: one voice, retriggerable.
+pub struct Voice {
+    pub script: Script,
+    pos: usize,
+    gap: f32,
+    in_clip: bool,
+    active: bool,
+    chip: Tms5100,
+    speed_acc: f32,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self {
+            script: Script::default(),
+            pos: 0,
+            gap: 0.0,
+            in_clip: false,
+            active: false,
+            chip: Tms5100::default(),
+            speed_acc: 0.0,
+        }
+    }
+}
+
+impl Voice {
+    pub fn start(&mut self) {
+        self.pos = 0;
+        self.gap = 0.0;
+        self.in_clip = false;
+        self.speed_acc = 0.0;
+        self.chip.stop();
+        self.active = self.script.len > 0;
+    }
+
+    pub fn stop(&mut self) {
+        self.active = false;
+        self.chip.stop();
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub fn display(&self) -> Option<&[u8; DISPLAY_LEN]> {
+        if !self.active || self.script.len == 0 {
+            return None;
+        }
+        // During the gap after a clip, keep showing that clip's text.
+        let i = if self.in_clip { self.pos } else { self.pos.saturating_sub(1) };
+        Some(&self.script.items[i.min(self.script.len - 1)].display)
+    }
+
+    /// One 8 kHz sample in -1..1.
+    pub fn next_chip_sample(&mut self, rom: &[u8], speed: f32, pitch_ratio: f32) -> f32 {
+        if !self.active {
+            return 0.0;
+        }
+        if !self.in_clip {
+            if self.gap > 0.0 {
+                self.gap -= speed;
+                return 0.0;
+            }
+            if self.pos >= self.script.len {
+                self.active = false;
+                return 0.0;
+            }
+            self.chip.speak(self.script.items[self.pos].addr);
+            self.in_clip = true;
+        }
+        self.speed_acc += speed;
+        let steps = self.speed_acc as u32;
+        self.speed_acc -= steps as f32;
+        let s = self.chip.next_sample(rom, steps, pitch_ratio);
+        if self.chip.is_idle() {
+            self.in_clip = false;
+            self.gap = self.script.items[self.pos].gap_after;
+            self.pos += 1;
+        }
+        s as f32 / 32768.0
+    }
+}
