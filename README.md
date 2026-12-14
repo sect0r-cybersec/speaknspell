@@ -33,8 +33,24 @@ Then:
 cargo xtask bundle speak_n_spell --release
 ```
 
-This builds `target/bundled/Speak n Spell.clap` and `Speak n Spell.vst3`. Copy them into
-`C:\Program Files\Common Files\CLAP` and `C:\Program Files\Common Files\VST3`.
+This builds `target/bundled/Speak n Spell.clap` and `Speak n Spell.vst3`.
+
+## Install
+
+Double-click `installer\Install.cmd`. It puts both formats in the standard folders for all
+users, after a Windows admin prompt:
+
+- CLAP: `%COMMONPROGRAMFILES%\CLAP` (from the CLAP spec, `include/clap/entry.h`)
+- VST3: `C:\Program Files\Common Files\VST3` (from Steinberg's "Plug-in Locations" page)
+
+`Install (current user).cmd` needs no admin rights and uses `%LOCALAPPDATA%\Programs\Common\CLAP`
+and `...\VST3` instead. Not every DAW scans those folders, so prefer the all-users install.
+`Uninstall.cmd` removes the plugin (add `-PerUser` for a current-user install). Close your DAW
+first, because Windows won't replace a plugin file that's in use.
+
+`installer\package.ps1` builds everything and zips the plugin with the installer into
+`dist\Speak n Spell (Windows).zip`. The voice ROM is compiled into the plugin, so keep that zip
+to yourself.
 
 ## Look
 
