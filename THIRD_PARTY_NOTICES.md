@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Wear texture
+
+`assets/wear.png` and `assets/wear.bin` are made from "Black Grunge Dust Speckle Texture" by
+OpenClipart, via https://freesvg.org/black-grunge-dust-speckle-texture, released under
+CC0 1.0 (public domain). `tools/make_wear_mask.py` crops it and converts it to a mask.
+
 ## nih_plug_egui
 
 `vendor/nih_plug_egui` is a modified copy of nih-plug's `nih_plug_egui`, Copyright (c) 2022-2024

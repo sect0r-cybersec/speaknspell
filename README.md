@@ -7,6 +7,9 @@ the 1978 UK Speak & Spell, using a dump of the toy's voice ROMs.
 
 - Type a phrase. Words in the ROM (236 of them) are spoken whole. Anything else is spelt out
   letter by letter, as the toy does it. `#1` to `#39` insert the ROM's phrase clips.
+- Click the speaker grille (left of the display) for every word in the ROM, A to Z in letter-range
+  tabs. Clicking a word adds it to the end of the phrase and speaks it. Delete Word and Clear
+  edit the phrase.
 - A MIDI note plays the whole phrase. Note 60 (C5 in FL Studio, C3 in Ableton) is the original
   pitch, and other notes transpose it.
 - The knobs are Gain, Speed, Pitch and Formant, and each one works independently of the others.
