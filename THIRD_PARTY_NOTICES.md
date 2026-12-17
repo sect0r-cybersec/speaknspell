@@ -1,5 +1,25 @@
 # Third-party notices
 
+## Wear texture
+
+`assets/wear.png` and `assets/wear.bin` are made from "Black Grunge Dust Speckle Texture" by
+OpenClipart, via https://freesvg.org/black-grunge-dust-speckle-texture, released under
+CC0 1.0 (public domain). `tools/make_wear_mask.py` crops it and converts it to a mask.
+
+## eSpeak NG
+
+The Speak n Spell plugin (not Classic) statically links eSpeak NG 1.52.0 from
+https://github.com/espeak-ng/espeak-ng (`vendor/espeak-ng`, a git submodule) and embeds its
+compiled British English voice data. eSpeak NG is released under the GNU General Public License
+version 3 or later (`vendor/espeak-ng/COPYING`). Its UCD Tools library (`src/ucd-tools`) is also
+GPLv3 or later, with Unicode data files under the Unicode Terms of Use
+(`vendor/espeak-ng/COPYING.UCD`).
+
+## nih_plug_egui
+
+`vendor/nih_plug_egui` is a modified copy of nih-plug's `nih_plug_egui`, Copyright (c) 2022-2024
+Robbert van der Helm, under the ISC licence in `vendor/nih_plug_egui/LICENSE`.
+
 ## MAME TMS5110 emulation
 
 `src/tms5100.rs` is a port of MAME's `src/devices/sound/tms5110.cpp` (copyright-holders: Frank

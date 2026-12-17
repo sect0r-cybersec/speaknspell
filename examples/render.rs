@@ -1,7 +1,7 @@
 //! Dev tool: render one VSM clip at native 8 kHz, raw i16 LE, only the samples where the chip is
 //! talking. Used to check the Rust core against the Python reference port of MAME.
 //! Usage: cargo run --example render -- <hex addr> <out.raw> [speed] [pitch_ratio]
-use speak_n_spell::{rom, tms5100::Tms5100};
+use sns_core::{rom, tms5100::Tms5100};
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();

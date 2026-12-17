@@ -1,15 +1,12 @@
 [package]
-name = "speak_n_spell"
+name = "sns_core"
 version = "0.1.0"
 edition = "2021"
-description = "TMC0281 LPC speech synth instrument driven by a Speak & Spell UK 1978 VSM dump"
+description = "Shared core of the Speak n Spell plugins: TMC0281 LPC speech chip, UK 1978 VSM and editor"
 publish = false
 
 [workspace]
-members = ["xtask"]
-
-[lib]
-crate-type = ["cdylib", "lib"]
+members = ["xtask", "plugins/classic", "plugins/speak_n_spell"]
 
 [dependencies]
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["assert_process_allocs"] }
@@ -18,3 +15,7 @@ nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
 [profile.release]
 lto = "thin"
 strip = "symbols"
+
+# Local fixes to nih_plug_egui's resizing and Windows keyboard focus; see vendor/nih_plug_egui/README.md.
+[patch."https://github.com/robbert-vdh/nih-plug.git"]
+nih_plug_egui = { path = "vendor/nih_plug_egui" }

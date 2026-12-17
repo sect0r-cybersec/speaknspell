@@ -1095,7 +1095,6 @@ dependencies = [
 [[package]]
 name = "nih_plug_egui"
 version = "0.0.0"
-source = "git+https://github.com/robbert-vdh/nih-plug.git#de421011f41a6d10fc8c7a6084e4f4dee0143683"
 dependencies = [
  "baseview",
  "crossbeam",
@@ -1801,11 +1800,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "speak_n_spell"
+name = "sns_core"
 version = "0.1.0"
 dependencies = [
  "nih_plug",
  "nih_plug_egui",
+]
+
+[[package]]
+name = "speak_n_spell"
+version = "0.1.0"
+dependencies = [
+ "nih_plug",
+ "sns_core",
+]
+
+[[package]]
+name = "speak_n_spell_classic"
+version = "0.1.0"
+dependencies = [
+ "nih_plug",
+ "sns_core",
 ]
 
 [[package]]

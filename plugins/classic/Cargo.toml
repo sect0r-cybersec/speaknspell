@@ -1,0 +1,13 @@
+[package]
+name = "speak_n_spell_classic"
+version = "0.1.0"
+edition = "2021"
+description = "Speak n Spell Classic: the 1978 UK Speak & Spell's own words, spelling the rest"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sns_core = { path = "../.." }
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git" }
