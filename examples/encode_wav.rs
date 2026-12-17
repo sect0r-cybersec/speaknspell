@@ -36,7 +36,10 @@ fn main() {
     let chirp_comp = a.get(6).map(|s| s == "1").unwrap_or(d.chirp_comp);
     let mut mem = lpc::encode_with(&x, rate, lpc::Settings { pre_emphasis, high_pass, chirp_comp, ..d });
     let bytes = mem.len();
-    let frames = lpc::decode(&mem, 0).len();
+    let decoded = lpc::decode(&mem, 0);
+    let frames = decoded.len();
+    let voiced: Vec<f32> = decoded.iter().filter(|f| f.pitch != 0).map(|f| f.pitch as f32).collect();
+    let mean_pitch = voiced.iter().sum::<f32>() / voiced.len().max(1) as f32;
     mem.resize(bytes.next_power_of_two().max(256), 0);
     let mut chip = Tms5100::default();
     chip.speak(0);
@@ -69,5 +72,6 @@ fn main() {
         w.extend_from_slice(&s.to_le_bytes());
     }
     std::fs::write(&a[2], w).unwrap();
+    println!("mean pitch index {mean_pitch:.1} over {} voiced frames", voiced.len());
     println!("{:.2} s in -> {frames} frames, {bytes} bytes ({:.0} bit/s) -> {:.2} s out", x.len() as f32 / rate, bytes as f32 * 8.0 / (frames as f32 * 0.025), pcm.len() as f32 / out_rate as f32);
 }

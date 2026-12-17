@@ -6,10 +6,10 @@ the 1978 UK Speak & Spell, using a dump of the toy's voice ROMs. There are two p
 - **Speak n Spell Classic** says the ROM's 236 words and spells out anything else letter by
   letter, as the toy does. It keeps the plugin IDs from before the split, so existing projects
   open it.
-- **Speak n Spell** says the ROM's words the same way and synthesises any other word: speech from
-  eSpeak NG (British English) is re-encoded into the chip's own LPC frames and played by the same
-  emulated chip. *Work in progress: eSpeak NG is not built in yet, so for now it spells unknown
-  words like Classic.*
+- **Speak n Spell** says the ROM's words the same way and synthesises any other word (numbers
+  too): speech from eSpeak NG's British English voice is re-encoded into the chip's own LPC frames
+  and played by the same emulated chip. The first time it runs, it unpacks eSpeak NG's voice data
+  (about 0.9 MB) into `%LOCALAPPDATA%\Speak n Spell`.
 
 ![Speak n Spell plugin](docs/screenshot.png)
 
@@ -32,10 +32,16 @@ reflection coefficients, a normalised cross-correlation search for pitch and voi
 prediction error for the excitation level, all snapped to the chip's tables. Voiced spectra are
 divided by the spectrum of the chip's chirp excitation first, because the chip colours them with
 it again on playback. A test re-encodes the chip's own rendering of every ROM word and checks the
-frames come back close to the ROM's. A pre-emphasis and high-pass before analysis bring
-synthesised voices nearer the ROM's tonal balance.
+frames come back close to the ROM's.
+
+eSpeak NG's voice was chosen and the shaping set by comparing average spectra, pitch and level
+against the ROM: a 400 Hz high-pass before analysis, each word scaled to the ROM's level, and
+eSpeak's pitch raised slightly. A word can sound very slightly different from one render to the
+next, because eSpeak NG's pitch flutter carries on from the previous word.
 
 To hear the encoder on any recording: `cargo run --release --example encode_wav -- in.wav out.wav`.
+To render a phrase as the plugin would: `cargo run --release -p speak_n_spell --example say --
+"any words" out.wav`.
 
 ## ROMs
 
@@ -47,6 +53,9 @@ The ROMs aren't included. Dump your own unit's two voice ROMs into `roms/`:
 | `roms/cd2304` | `c13c95ad15f1923a4841f66504e0f22646e71d99` |
 
 ## Build and install
+
+You need Rust, CMake and a C compiler (Visual Studio's on Windows). eSpeak NG is a git submodule:
+clone with `--recurse-submodules`, or run `git submodule update --init` in an existing clone.
 
 ```powershell
 cargo xtask bundle -p speak_n_spell_classic -p speak_n_spell --release

@@ -44,24 +44,30 @@ pub struct Settings {
     /// Halves the K errors on voiced frames in the round-trip test.
     pub chirp_comp: bool,
     /// First-order pre-emphasis (y[n] = x[n] - a x[n-1]) before the LPC analysis. The chip
-    /// plays without de-emphasis, so this brightens the result. With `high_pass`, chosen by
-    /// comparing average spectra against the ROM's phrases (0.6 and 400 Hz match its treble within
-    /// 1 dB on the Windows voices; to be re-checked against eSpeak NG's male voice).
+    /// plays without de-emphasis, so this brightens the result. Off by default: eSpeak NG's
+    /// British voice already matches the ROM's treble.
     pub pre_emphasis: f32,
-    /// Corner of a 2nd-order high-pass before the LPC analysis, in Hz; 0 for none.
+    /// Corner of a 2nd-order high-pass before the LPC analysis, in Hz; 0 for none. 400 Hz brings
+    /// eSpeak NG's bass down to the ROM's: average spectra of a test sentence against the ROM's
+    /// phrases, relative to 400-800 Hz, were within 1 dB below 400 Hz and above 1.5 kHz.
     pub high_pass: f32,
+    /// Scale the input so its loudest 25 ms has this RMS (full scale = 1.0), so every word comes
+    /// out at the ROM's level; 0 leaves the level alone. 1.0 gave eSpeak NG words an active RMS
+    /// of -11.3 dBFS through the chip against -11.0 for ROM words, clipping less than the ROM
+    /// (0.57% of samples against 0.88%).
+    pub level: f32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { offset: 200, voicing: 0.45, octave: 0.97, chirp_comp: true, pre_emphasis: 0.6, high_pass: 400.0 }
+        Self { offset: 200, voicing: 0.45, octave: 0.97, chirp_comp: true, pre_emphasis: 0.0, high_pass: 400.0, level: 1.0 }
     }
 }
 
 impl Settings {
     /// No tone shaping: what the round-trip test checks.
     pub fn faithful() -> Self {
-        Self { pre_emphasis: 0.0, high_pass: 0.0, ..Self::default() }
+        Self { pre_emphasis: 0.0, high_pass: 0.0, level: 0.0, ..Self::default() }
     }
 }
 
@@ -102,7 +108,13 @@ pub fn encode(samples: &[f32], rate: f32) -> Vec<u8> {
 }
 
 pub fn encode_with(samples: &[f32], rate: f32, set: Settings) -> Vec<u8> {
-    let x = resample(samples, rate, CHIP_RATE);
+    let mut x = resample(samples, rate, CHIP_RATE);
+    if set.level > 0.0 {
+        let loudest = x.chunks(FRAME).map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt()).fold(0.0, f32::max);
+        if loudest > 1e-6 {
+            x.iter_mut().for_each(|v| *v *= set.level / loudest);
+        }
+    }
     pack(trim(&analyse(&x, set)))
 }
 
