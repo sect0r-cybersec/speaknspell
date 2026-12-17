@@ -5,6 +5,8 @@ use crate::tms5100::{Tms5100, CHIP_RATE};
 use crate::vsm::Vocabulary;
 
 pub const DISPLAY_LEN: usize = 10;
+/// Speech memory: the 32 KiB ROM, then up to 32 KiB of clips synthesised for the current phrase.
+pub const MEM_SIZE: usize = 0x10000;
 const MAX_ITEMS: usize = 512;
 /// Pauses between clips, in chip samples at speed 1.0.
 const LETTER_GAP: f32 = 0.08 * CHIP_RATE;
@@ -29,6 +31,29 @@ fn display_from(text: &[u8]) -> [u8; DISPLAY_LEN] {
     d
 }
 
+/// The words of `text`: runs of letters and digits, `#` included so `#12` stays whole. With
+/// `apostrophes`, an apostrophe between letters is kept too ("don't"), for synthesis.
+pub fn tokens(text: &str, apostrophes: bool) -> impl Iterator<Item = &[u8]> {
+    let b = text.as_bytes();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        let word = |j: usize| {
+            b[j].is_ascii_alphanumeric()
+                || b[j] == b'#'
+                || (apostrophes && b[j] == b'\'' && j > 0 && j + 1 < b.len() && b[j - 1].is_ascii_alphabetic() && b[j + 1].is_ascii_alphabetic())
+        };
+        while i < b.len() && !word(i) {
+            i += 1;
+        }
+        let start = i;
+        while i < b.len() && word(i) {
+            i += 1;
+        }
+        (i > start).then(|| &b[start..i])
+    })
+}
+
+#[derive(Clone)]
 pub struct Script {
     items: [Item; MAX_ITEMS],
     len: usize,
@@ -48,13 +73,12 @@ impl Script {
         }
     }
 
-    /// Words found in the ROM are spoken whole; `#n` is phrase n; anything else is spelt.
-    pub fn build(&mut self, vocab: &Vocabulary, text: &str) {
+    /// Words found in the ROM are spoken whole and `#n` is phrase n. Any other word comes from
+    /// `generated` (the clip address of a word synthesised into the memory), or is spelt out if it
+    /// isn't there or there is no `generated` lookup.
+    pub fn build(&mut self, vocab: &Vocabulary, text: &str, generated: Option<&dyn Fn(&[u8]) -> Option<u16>>) {
         self.len = 0;
-        for token in text.as_bytes().split(|c| !(c.is_ascii_alphanumeric() || *c == b'#')) {
-            if token.is_empty() {
-                continue;
-            }
+        for token in tokens(text, generated.is_some()) {
             if token[0] == b'#' {
                 let n = token[1..]
                     .iter()
@@ -69,7 +93,7 @@ impl Script {
                 }
                 continue;
             }
-            if let Some(addr) = vocab.find_word(token) {
+            if let Some(addr) = vocab.find_word(token).or_else(|| generated.and_then(|g| g(token))) {
                 self.push(Item { addr, gap_after: WORD_GAP, display: display_from(token) });
                 continue;
             }
@@ -90,6 +114,45 @@ impl Script {
     pub fn single(&mut self, addr: u16, display: &[u8]) {
         self.len = 0;
         self.push(Item { addr, gap_after: 0.0, display: display_from(display) });
+    }
+}
+
+/// A phrase ready to play: its script and the memory its clips are in. Built off the audio thread
+/// whenever the text changes, then handed over whole.
+pub struct Program {
+    /// Which text request this was built for.
+    pub generation: u32,
+    pub script: Script,
+    /// `MEM_SIZE` bytes: the ROM, then generated clips.
+    pub mem: Vec<u8>,
+}
+
+impl Program {
+    /// `synth` turns a word the ROM doesn't have into an encoded clip (bitstream ending with a
+    /// stop frame); `None` from it, or no `synth`, spells the word out.
+    pub fn build(vocab: &Vocabulary, text: &str, generation: u32, synth: Option<&dyn Fn(&str) -> Option<Vec<u8>>>) -> Self {
+        let mut mem = vocab.rom.clone();
+        mem.reserve_exact(MEM_SIZE - mem.len());
+        let mut clips: Vec<(Vec<u8>, u16)> = Vec::new();
+        if let Some(synth) = synth {
+            for token in tokens(text, true) {
+                let lower = token.to_ascii_lowercase();
+                if token[0] == b'#' || vocab.find_word(token).is_some() || clips.iter().any(|(w, _)| *w == lower) {
+                    continue;
+                }
+                let Some(bits) = synth(std::str::from_utf8(&lower).unwrap_or_default()) else { continue };
+                // Clips that don't fit are spelt instead.
+                if mem.len() + bits.len() <= MEM_SIZE {
+                    clips.push((lower, mem.len() as u16));
+                    mem.extend_from_slice(&bits);
+                }
+            }
+        }
+        mem.resize(MEM_SIZE, 0);
+        let mut script = Script::default();
+        let lookup = |w: &[u8]| clips.iter().find(|(c, _)| c.eq_ignore_ascii_case(w)).map(|(_, a)| *a);
+        script.build(vocab, text, synth.map(|_| &lookup as &dyn Fn(&[u8]) -> Option<u16>));
+        Self { generation, script, mem }
     }
 }
 
@@ -248,7 +311,7 @@ mod tests {
     fn rendered_len(formant: f32) -> usize {
         let vocab = Vocabulary::parse(rom::load()).unwrap();
         let mut voice = Voice::default();
-        voice.script.build(&vocab, "colour honour");
+        voice.script.build(&vocab, "colour honour", None);
         voice.start();
         let mut rs = Resampler::new(48000.0);
         rs.set_rate_scale(formant);
@@ -271,6 +334,62 @@ mod tests {
 }
 
 #[cfg(test)]
+mod program_tests {
+    use super::*;
+    use crate::{lpc, rom, tms5100::Tms5100, vsm::Vocabulary};
+
+    fn render(mem: &[u8], addr: u16) -> Vec<i16> {
+        let mut chip = Tms5100::default();
+        chip.speak(addr);
+        let mut out = Vec::new();
+        while !chip.is_idle() && out.len() < 8000 * 30 {
+            out.push(chip.next_sample(mem, 1, 1.0));
+        }
+        out
+    }
+
+    #[test]
+    fn rom_clips_play_the_same_from_program_memory() {
+        let vocab = Vocabulary::parse(rom::load()).unwrap();
+        let p = Program::build(&vocab, "", 0, None);
+        assert_eq!(p.mem.len(), MEM_SIZE);
+        let addrs = vocab.words.iter().map(|w| w.addr).chain(vocab.letters).chain(vocab.phrases.iter().copied());
+        for a in addrs {
+            assert_eq!(render(&vocab.rom, a), render(&p.mem, a), "clip at {a:#06x}");
+        }
+    }
+
+    #[test]
+    fn tokens_keep_inner_apostrophes_only_for_synthesis() {
+        let t = |s, a| tokens(s, a).map(|t| String::from_utf8_lossy(t).into_owned()).collect::<Vec<_>>();
+        assert_eq!(t("don't 'quote' #3, rock&roll", true), ["don't", "quote", "#3", "rock", "roll"]);
+        assert_eq!(t("don't 'quote' #3, rock&roll", false), ["don", "t", "quote", "#3", "rock", "roll"]);
+    }
+
+    #[test]
+    fn synthesised_words_go_after_the_rom() {
+        let vocab = Vocabulary::parse(rom::load()).unwrap();
+        // A stand-in synthesiser: 0.3 s of a 120 Hz buzz for any word.
+        let buzz: Vec<f32> = (0..2400).map(|i| if i % 67 == 0 { 0.8 } else { 0.0 }).collect();
+        let clip = lpc::encode(&buzz, 8000.0);
+        let synth = |w: &str| (w == "robot").then(|| clip.clone());
+        let p = Program::build(&vocab, "colour ROBOT robot xq", 7, Some(&synth));
+        assert_eq!(p.generation, 7);
+        assert_eq!(&p.mem[0x8000..0x8000 + clip.len()], &clip[..]);
+        let mut v = Voice::default();
+        v.script.clone_from(&p.script);
+        // colour, robot, robot, then x and q spelt.
+        assert_eq!(v.script.len, 5);
+        assert_eq!(v.script.items[0].addr, vocab.find_word(b"colour").unwrap());
+        assert_eq!(v.script.items[1].addr, 0x8000);
+        assert_eq!(v.script.items[2].addr, 0x8000);
+        assert_eq!(&v.script.items[1].display[..5], b"ROBOT");
+        assert_eq!(v.script.items[3].addr, vocab.letters[(b'X' - b'A') as usize]);
+        assert!(lpc::decode(&p.mem, 0x8000).len() >= 10);
+    }
+}
+
+#[cfg(test)]
 mod formant_probe {
     use super::*;
     use crate::{rom, vsm::Vocabulary};
@@ -278,7 +397,7 @@ mod formant_probe {
     fn render(formant: f32) -> Vec<f32> {
         let vocab = Vocabulary::parse(rom::load()).unwrap();
         let mut voice = Voice::default();
-        voice.script.build(&vocab, "colour honour");
+        voice.script.build(&vocab, "colour honour", None);
         voice.start();
         let mut rs = Resampler::new(48000.0);
         rs.set_rate_scale(formant);

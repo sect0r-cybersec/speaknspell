@@ -1,6 +1,6 @@
 //! Dev tool: render text through the plugin's own script + voice + resampler path to a WAV.
 //! Usage: cargo run --example phrase -- "<text>" <out.wav> [speed] [pitch_semitones] [rate]
-use speak_n_spell::{rom, speech::{Resampler, Voice}, vsm::Vocabulary};
+use sns_core::{rom, speech::{Resampler, Voice}, vsm::Vocabulary};
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -9,7 +9,7 @@ fn main() {
     let rate: u32 = a.get(5).map(|s| s.parse().unwrap()).unwrap_or(48000);
     let vocab = Vocabulary::parse(rom::load()).unwrap();
     let mut voice = Voice::default();
-    voice.script.build(&vocab, &a[1]);
+    voice.script.build(&vocab, &a[1], None);
     voice.start();
     let mut rs = Resampler::new(rate as f32);
     let mut pcm: Vec<i16> = Vec::new();

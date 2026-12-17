@@ -39,8 +39,14 @@ pub fn default_state() -> Arc<EguiState> {
     EguiState::from_size(W, H)
 }
 
+/// Sends changed text to be built into a playable phrase.
+pub type RenderFn = Arc<dyn Fn(String) + Send + Sync>;
+
 struct EditorState {
     text: String,
+    name: &'static str,
+    tagline: &'static str,
+    render: RenderFn,
     wear: Option<egui::TextureHandle>,
     /// Showing the word-list page instead of the controls.
     words_page: bool,
@@ -81,13 +87,19 @@ fn wear_overlay(painter: &egui::Painter, rect: Rect, radius: u8, tex: egui::Text
     painter.add(egui::epaint::RectShape::filled(rect, radius, Color32::WHITE.gamma_multiply(WEAR)).with_texture(tex, uv));
 }
 
-pub fn create(params: Arc<SnsParams>, shared: Arc<Shared>) -> Option<Box<dyn Editor>> {
+pub fn create(
+    params: Arc<SnsParams>,
+    shared: Arc<Shared>,
+    name: &'static str,
+    tagline: &'static str,
+    render: RenderFn,
+) -> Option<Box<dyn Editor>> {
     let init_text = params.text.read().map(|t| t.clone()).unwrap_or_default();
     let p = params.clone();
     let egui_state = params.editor_state.clone();
     create_egui_editor(
         params.editor_state.clone(),
-        EditorState { text: init_text, wear: None, words_page: false, groups: shared.vocab.alpha_groups(WORDS_PER_GROUP), group: 0 },
+        EditorState { text: init_text, name, tagline, render, wear: None, words_page: false, groups: shared.vocab.alpha_groups(WORDS_PER_GROUP), group: 0 },
         move |ctx, state| {
             // Each time the window opens it gets a new egui context, so upload the texture again.
             // (Keeping the old handle left the CLAP editor without its texture after reopening.)
@@ -127,6 +139,14 @@ pub fn create(params: Arc<SnsParams>, shared: Arc<Shared>) -> Option<Box<dyn Edi
     )
 }
 
+/// Store the edited text in the plugin state and send it to be built.
+fn commit_text(state: &EditorState, params: &SnsParams) {
+    if let Ok(mut t) = params.text.write() {
+        *t = state.text.clone();
+    }
+    (state.render)(state.text.clone());
+}
+
 fn draw(
     ui: &mut egui::Ui,
     full: Rect,
@@ -152,9 +172,9 @@ fn draw(
     let footer = Rect::from_min_max(pos2(inner.min.x + 6.0, inner.max.y - footer_h), pos2(inner.max.x - 6.0, inner.max.y));
     let logo_font = FontId::proportional(36.0);
     let lp = pos2(footer.min.x, footer.center().y);
-    painter.text(lp + vec2(3.0, 3.0), Align2::LEFT_CENTER, "Speak n Spell", logo_font.clone(), Color32::from_rgb(0x6e, 0x14, 0x08));
+    painter.text(lp + vec2(3.0, 3.0), Align2::LEFT_CENTER, state.name, logo_font.clone(), Color32::from_rgb(0x6e, 0x14, 0x08));
     for dx in [0.0, 0.7, 1.4] {
-        painter.text(lp + vec2(dx, 0.0), Align2::LEFT_CENTER, "Speak n Spell", logo_font.clone(), LOGO);
+        painter.text(lp + vec2(dx, 0.0), Align2::LEFT_CENTER, state.name, logo_font.clone(), LOGO);
     }
     // Wear sits over the red plastic and its printed logo, under the display and panel.
     if let Some((tex, size)) = wear {
@@ -189,7 +209,7 @@ fn draw(
     painter.text(
         pos2(footer.max.x, footer.center().y + 8.0),
         Align2::RIGHT_CENTER,
-        format!("UK 1978 · {} WORDS", shared.vocab.words.len()),
+        state.tagline,
         FontId::proportional(11.0),
         note,
     );
@@ -270,9 +290,7 @@ fn draw(
         .vertical_align(egui::Align::Center);
     let resp = ui.put(input.shrink2(vec2(12.0, 4.0)), edit);
     if resp.changed() {
-        if let Ok(mut t) = params.text.write() {
-            *t = state.text.clone();
-        }
+        commit_text(state, params);
     }
     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
@@ -324,9 +342,7 @@ fn draw(
                             state.text.push(' ');
                         }
                         state.text.push_str(&label);
-                        if let Ok(mut t) = params.text.write() {
-                            *t = state.text.clone();
-                        }
+                        commit_text(state, params);
                     }
                     resp.on_hover_text(format!("Click: hear phrase {n}. Right-click: add {label} to the text."));
                 }
@@ -428,9 +444,7 @@ fn draw_word_page(
     }
 
     if text_changed {
-        if let Ok(mut t) = params.text.write() {
-            *t = state.text.clone();
-        }
+        commit_text(state, params);
     }
 }
 

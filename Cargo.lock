@@ -1800,11 +1800,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "speak_n_spell"
+name = "sns_core"
 version = "0.1.0"
 dependencies = [
  "nih_plug",
  "nih_plug_egui",
+]
+
+[[package]]
+name = "speak_n_spell"
+version = "0.1.0"
+dependencies = [
+ "nih_plug",
+ "sns_core",
+]
+
+[[package]]
+name = "speak_n_spell_classic"
+version = "0.1.0"
+dependencies = [
+ "nih_plug",
+ "sns_core",
 ]
 
 [[package]]

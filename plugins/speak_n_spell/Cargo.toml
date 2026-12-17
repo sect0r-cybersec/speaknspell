@@ -1,0 +1,13 @@
+[package]
+name = "speak_n_spell"
+version = "0.1.0"
+edition = "2021"
+description = "Speak n Spell: any word in the 1978 UK Speak & Spell's TMC0281 voice"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+sns_core = { path = "../.." }
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git" }
