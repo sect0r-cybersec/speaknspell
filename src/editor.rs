@@ -100,7 +100,7 @@ pub fn create(params: Arc<SnsParams>, shared: Arc<Shared>) -> Option<Box<dyn Edi
         move |ctx, setter, state| {
             // Drag the bottom-right corner to resize. The 800 x 520 layout is drawn on its own
             // layer and scaled to fit, letterboxed to keep the proportions.
-            ResizableWindow::new("sns-resize").min_size(vec2(400.0, 260.0)).show(ctx, &egui_state, |ui| {
+            ResizableWindow::new("sns-resize").min_size(vec2(400.0, 260.0)).keep_aspect(vec2(W as f32, H as f32)).show(ctx, &egui_state, |ui| {
                 let screen = ui.clip_rect();
                 ui.painter().rect_filled(screen, 0, BG);
                 let base = Rect::from_min_size(Pos2::ZERO, vec2(W as f32, H as f32));

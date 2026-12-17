@@ -11,6 +11,7 @@ use crate::EguiState;
 pub struct ResizableWindow {
     id: Id,
     min_size: Vec2,
+    aspect: Option<Vec2>,
 }
 
 impl ResizableWindow {
@@ -18,6 +19,7 @@ impl ResizableWindow {
         Self {
             id: Id::new(id_source),
             min_size: Vec2::splat(16.0),
+            aspect: None,
         }
     }
 
@@ -26,6 +28,29 @@ impl ResizableWindow {
     pub fn min_size(mut self, min_size: impl Into<Vec2>) -> Self {
         self.min_size = min_size.into();
         self
+    }
+
+    /// Speak n Spell addition: keep the window at the proportions of `size`. Dragging the corner
+    /// moves along the diagonal, and a size off those proportions (for example one restored from
+    /// an older project) is corrected.
+    #[inline]
+    pub fn keep_aspect(mut self, size: impl Into<Vec2>) -> Self {
+        self.aspect = Some(size.into());
+        self
+    }
+
+    /// The size on the locked diagonal closest to `size`, no smaller than `min_size`.
+    fn constrain(&self, size: Vec2) -> Vec2 {
+        match self.aspect {
+            Some(a) => {
+                // Project onto the diagonal, so the corner follows the pointer smoothly.
+                let s = (size.dot(a) / a.dot(a))
+                    .max(self.min_size.x / a.x)
+                    .max(self.min_size.y / a.y);
+                a * s
+            }
+            None => size.max(self.min_size),
+        }
     }
 
     pub fn show<R>(
@@ -47,14 +72,27 @@ impl ResizableWindow {
             let corner_response = ui.interact(corner_rect, self.id.with("corner"), Sense::drag());
 
             if let Some(pointer_pos) = corner_response.interact_pointer_pos() {
-                let desired_size = (pointer_pos - ui_rect.min + 0.5 * corner_response.rect.size())
-                    .max(self.min_size);
+                let desired_size = self
+                    .constrain(pointer_pos - ui_rect.min + 0.5 * corner_response.rect.size());
 
                 if corner_response.dragged() {
                     egui_state.set_requested_size((
                         desired_size.x.round() as u32,
                         desired_size.y.round() as u32,
                     ));
+                }
+            } else if self.aspect.is_some() {
+                let (w, h) = egui_state.size();
+                let fixed = self.constrain(Vec2::new(w as f32, h as f32));
+                let fixed = (fixed.x.round() as u32, fixed.y.round() as u32);
+                // Allow a pixel of rounding before correcting. Try once per window opening (each
+                // opening gets a new context), so a host that refuses isn't asked every frame.
+                let tried = self.id.with("aspect-fixed");
+                if (fixed.0.abs_diff(w) > 1 || fixed.1.abs_diff(h) > 1)
+                    && !context.data(|d| d.get_temp::<bool>(tried).unwrap_or(false))
+                {
+                    context.data_mut(|d| d.insert_temp(tried, true));
+                    egui_state.set_requested_size(fixed);
                 }
             }
 
