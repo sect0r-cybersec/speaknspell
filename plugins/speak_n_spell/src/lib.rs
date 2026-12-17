@@ -4,6 +4,8 @@
 use nih_plug::prelude::*;
 use sns_core::{Edition, SpeakNSpell};
 
+pub mod espeak;
+
 pub struct AnyWord;
 
 impl Edition for AnyWord {
@@ -14,9 +16,8 @@ impl Edition for AnyWord {
     const TAGLINE: &'static str = "UK 1978 · ANY WORD";
     const SYNTHESISES: bool = true;
 
-    fn speak(_word: &str) -> Option<(Vec<f32>, f32)> {
-        // TODO: eSpeak NG
-        None
+    fn speak(word: &str) -> Option<(Vec<f32>, f32)> {
+        espeak::speak(word)
     }
 }
 
