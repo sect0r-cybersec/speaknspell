@@ -50,7 +50,7 @@ struct EditorState {
 }
 
 /// Strength of the wear marks on the red and yellow plastic.
-const WEAR: f32 = 0.3;
+const WEAR: f32 = 0.15;
 /// Board pixels per texture pixel. Below 1 keeps the marks fine; the texture mirror-repeats.
 const WEAR_SCALE: f32 = 0.7;
 /// Colour of the wear marks: chipped, faded plastic.
