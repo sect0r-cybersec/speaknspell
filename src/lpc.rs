@@ -27,7 +27,9 @@ pub struct Frame {
     pub k: [u8; 10],
 }
 
-/// Analysis settings. `Default` holds the values the round-trip tests settled on.
+/// Analysis settings. `Default` is for speech from a synthesiser: the timing, voicing and chirp
+/// settings come from the round-trip test, and the tone shaping brings the result nearer the
+/// ROM's balance. [`Settings::faithful`] reproduces the input's own tone.
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
     /// Where frame n's analysis windows are centred, relative to n * FRAME. The chip glides to a
@@ -41,11 +43,25 @@ pub struct Settings {
     /// Divide voiced spectra by the chirp's, since the chip colours them with it again on playback.
     /// Halves the K errors on voiced frames in the round-trip test.
     pub chirp_comp: bool,
+    /// First-order pre-emphasis (y[n] = x[n] - a x[n-1]) before the LPC analysis. The chip
+    /// plays without de-emphasis, so this brightens the result. With `high_pass`, chosen by
+    /// comparing average spectra against the ROM's phrases (0.6 and 400 Hz match its treble within
+    /// 1 dB on the Windows voices; to be re-checked against eSpeak NG's male voice).
+    pub pre_emphasis: f32,
+    /// Corner of a 2nd-order high-pass before the LPC analysis, in Hz; 0 for none.
+    pub high_pass: f32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { offset: 200, voicing: 0.45, octave: 0.97, chirp_comp: true }
+        Self { offset: 200, voicing: 0.45, octave: 0.97, chirp_comp: true, pre_emphasis: 0.6, high_pass: 400.0 }
+    }
+}
+
+impl Settings {
+    /// No tone shaping: what the round-trip test checks.
+    pub fn faithful() -> Self {
+        Self { pre_emphasis: 0.0, high_pass: 0.0, ..Self::default() }
     }
 }
 
@@ -82,8 +98,12 @@ fn autocorr_from_spectrum(p: &[f64], cos: &[f64]) -> [f64; 11] {
 
 /// Encode mono speech at `rate` Hz into a TMC0281 clip, ending with a stop frame.
 pub fn encode(samples: &[f32], rate: f32) -> Vec<u8> {
+    encode_with(samples, rate, Settings::default())
+}
+
+pub fn encode_with(samples: &[f32], rate: f32, set: Settings) -> Vec<u8> {
     let x = resample(samples, rate, CHIP_RATE);
-    pack(trim(&analyse(&x, Settings::default())))
+    pack(trim(&analyse(&x, set)))
 }
 
 /// Band-limited resampling (windowed sinc), for preparing input at the chip's 8 kHz.
@@ -212,6 +232,27 @@ pub fn analyse(x: &[f32], set: Settings) -> Vec<Frame> {
         y2 = (1.0 - a) * y1 + a * y2;
         lp.push(y2);
     }
+    // The signal the spectra are taken from: shaped towards the Speak & Spell's balance.
+    let mut xa = x.to_vec();
+    if set.high_pass > 0.0 {
+        // RBJ biquad high-pass, Q = 0.707.
+        let w = 2.0 * std::f32::consts::PI * set.high_pass / CHIP_RATE;
+        let alpha = w.sin() / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+        let a0 = 1.0 + alpha;
+        let b = [(1.0 + w.cos()) / 2.0 / a0, -(1.0 + w.cos()) / a0, (1.0 + w.cos()) / 2.0 / a0];
+        let a = [-2.0 * w.cos() / a0, (1.0 - alpha) / a0];
+        let (mut x1, mut x2, mut y1, mut y2) = (0f32, 0f32, 0f32, 0f32);
+        for v in xa.iter_mut() {
+            let y = b[0] * *v + b[1] * x1 + b[2] * x2 - a[0] * y1 - a[1] * y2;
+            (x2, x1, y2, y1) = (x1, *v, y1, y);
+            *v = y;
+        }
+    }
+    if set.pre_emphasis != 0.0 {
+        for n in (1..xa.len()).rev() {
+            xa[n] -= set.pre_emphasis * xa[n - 1];
+        }
+    }
     let hamming: Vec<f64> = (0..LPC_WIN)
         .map(|i| 0.54 - 0.46 * (2.0 * std::f64::consts::PI * i as f64 / (LPC_WIN - 1) as f64).cos())
         .collect();
@@ -229,7 +270,7 @@ pub fn analyse(x: &[f32], set: Settings) -> Vec<Frame> {
     let mut frames = Vec::with_capacity(n_frames);
     for f in 0..n_frames {
         let centre = (f * FRAME) as isize + set.offset;
-        let seg = segment(x, centre - (LPC_WIN / 2) as isize, LPC_WIN);
+        let seg = segment(&xa, centre - (LPC_WIN / 2) as isize, LPC_WIN);
         let w: Vec<f64> = seg.iter().zip(&hamming).map(|(s, h)| *s as f64 * h).collect();
         let mut r = [0f64; 11];
         for (lag, rl) in r.iter_mut().enumerate() {
@@ -444,7 +485,7 @@ mod tests {
 
     #[test]
     fn re_encodes_rom_words() {
-        let s = round_trip(Settings::default());
+        let s = round_trip(Settings::faithful());
         println!(
             "{} steady frames: voicing agrees {:.1}%, mean |error| pitch {:.2}, energy {:.2}, K1-K4 {:?} (table steps)",
             s.frames,
@@ -467,7 +508,7 @@ mod tests {
     fn sweep_settings() {
         for offset in [100, 150, 175, 200, 225] {
             for voicing in [0.35, 0.45, 0.55] {
-                let s = round_trip(Settings { offset, voicing, ..Settings::default() });
+                let s = round_trip(Settings { offset, voicing, ..Settings::faithful() });
                 println!(
                     "offset {offset:4} voicing {voicing:.2}: voiced {:.1}% pitch {:.2} energy {:.2} K {:?}",
                     s.voicing_agree * 100.0,
