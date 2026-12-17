@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Installs or removes the Speak n Spell CLAP and/or VST3 plugin on Windows.
+    Installs or removes the Speak n Spell and Speak n Spell Classic CLAP and/or VST3 plugins on Windows.
 
 .DESCRIPTION
     Default folders:
@@ -12,7 +12,8 @@
     Bundles are taken from this script's folder or from target\bundled.
 
 .EXAMPLE
-    .\install.ps1                              # both formats, all users
+    .\install.ps1                              # both plugins, both formats, all users
+    .\install.ps1 -Plugin Classic              # Speak n Spell Classic only
     .\install.ps1 -Format CLAP                 # CLAP only
     .\install.ps1 -PerUser                     # current user, no admin
     .\install.ps1 -Vst3Dir 'D:\Plugins\VST3'   # your own folder
@@ -23,6 +24,8 @@
 param(
     [ValidateSet('Both', 'CLAP', 'VST3')]
     [string]$Format = 'Both',
+    [ValidateSet('All', 'Classic', 'SpeakNSpell')]
+    [string]$Plugin = 'All',
     [switch]$PerUser,
     # Install into these folders instead of the defaults.
     [string]$ClapDir,
@@ -34,7 +37,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Name = 'Speak n Spell'
+$Names = switch ($Plugin) {
+    'Classic' { @('Speak n Spell Classic') }
+    'SpeakNSpell' { @('Speak n Spell') }
+    default { @('Speak n Spell Classic', 'Speak n Spell') }
+}
 
 function Exit-Script([int]$code) {
     if ($Pause) { Read-Host 'Press Enter to close' | Out-Null }
@@ -51,16 +58,18 @@ function Get-DefaultDir([string]$fmt) {
 }
 
 $plan = @()
-if ($Format -in 'Both', 'CLAP') {
-    $dir = if ($ClapDir) { $ClapDir } else { Get-DefaultDir 'CLAP' }
-    $plan += [pscustomobject]@{ Format = 'CLAP'; Item = "$Name.clap"; Dir = $dir; Custom = [bool]$ClapDir }
-}
-if ($Format -in 'Both', 'VST3') {
-    $dir = if ($Vst3Dir) { $Vst3Dir } else { Get-DefaultDir 'VST3' }
-    $plan += [pscustomobject]@{ Format = 'VST3'; Item = "$Name.vst3"; Dir = $dir; Custom = [bool]$Vst3Dir }
+foreach ($Name in $Names) {
+    if ($Format -in 'Both', 'CLAP') {
+        $dir = if ($ClapDir) { $ClapDir } else { Get-DefaultDir 'CLAP' }
+        $plan += [pscustomobject]@{ Format = 'CLAP'; Item = "$Name.clap"; Dir = $dir; Custom = [bool]$ClapDir }
+    }
+    if ($Format -in 'Both', 'VST3') {
+        $dir = if ($Vst3Dir) { $Vst3Dir } else { Get-DefaultDir 'VST3' }
+        $plan += [pscustomobject]@{ Format = 'VST3'; Item = "$Name.vst3"; Dir = $dir; Custom = [bool]$Vst3Dir }
+    }
 }
 
-Write-Host ("{0} {1}" -f $(if ($Uninstall) { 'Removing' } else { 'Installing' }), $Name)
+Write-Host ("{0} {1}" -f $(if ($Uninstall) { 'Removing' } else { 'Installing' }), ($Names -join ' and '))
 foreach ($p in $plan) { Write-Host ("  {0,-4}  {1}" -f $p.Format, (Join-Path $p.Dir $p.Item)) }
 if ($DryRun) { Write-Host 'Dry run: nothing changed.'; Exit-Script 0 }
 
@@ -70,7 +79,7 @@ $isAdmin = (New-Object Security.Principal.WindowsPrincipal ([Security.Principal.
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($needsAdmin -and -not $isAdmin) {
     Write-Host 'Administrator rights are needed for an all-users install. Asking Windows for permission...'
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Format', $Format, '-Pause')
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Format', $Format, '-Plugin', $Plugin, '-Pause')
     if ($ClapDir) { $argList += @('-ClapDir', "`"$ClapDir`"") }
     if ($Vst3Dir) { $argList += @('-Vst3Dir', "`"$Vst3Dir`"") }
     if ($Uninstall) { $argList += '-Uninstall' }
@@ -89,7 +98,7 @@ if (-not $Uninstall) {
         if ($plan | Where-Object { Test-Path -LiteralPath (Join-Path $d $_.Item) }) { $source = $d; break }
     }
     if (-not $source) {
-        Write-Host "Could not find the plugin. Build it first: cargo xtask bundle speak_n_spell --release" -ForegroundColor Red
+        Write-Host "Could not find the plugins. Build them first: cargo xtask bundle -p speak_n_spell_classic -p speak_n_spell --release" -ForegroundColor Red
         Exit-Script 1
     }
 }
@@ -101,6 +110,7 @@ foreach ($p in $plan) {
         if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
         if ($Uninstall) { Write-Host "  removed  $dest"; continue }
         $src = Join-Path $source $p.Item
+        if (-not (Test-Path -LiteralPath $src)) { throw "$($p.Item) is not built" }
         New-Item -ItemType Directory -Force -Path $p.Dir | Out-Null
         Copy-Item -LiteralPath $src -Destination $dest -Recurse -Force
         $srcBin, $dstBin = $src, $dest

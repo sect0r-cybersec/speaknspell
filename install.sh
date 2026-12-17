@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Installs or removes the Speak n Spell CLAP and/or VST3 plugin on macOS or Linux.
+# Installs or removes the Speak n Spell and Speak n Spell Classic CLAP and/or VST3 plugins on
+# macOS or Linux.
 #
 # Default folders (CLAP: include/clap/entry.h, VST3: Steinberg "Plug-in Locations"):
 #               system (default, uses sudo)        user (--user)
@@ -8,11 +9,11 @@
 #   Linux CLAP  /usr/lib/clap                       ~/.clap
 #   Linux VST3  /usr/lib/vst3                       ~/.vst3
 #
-# Usage: ./install.sh [--format both|clap|vst3] [--user] [--clap-dir DIR] [--vst3-dir DIR]
-#                     [--uninstall] [--dry-run]
+# Usage: ./install.sh [--plugin all|classic|speak-n-spell] [--format both|clap|vst3] [--user]
+#                     [--clap-dir DIR] [--vst3-dir DIR] [--uninstall] [--dry-run]
 set -euo pipefail
 
-NAME="Speak n Spell"
+PLUGIN=all
 FORMAT=both
 USER_INSTALL=0
 CLAP_DIR=""
@@ -20,10 +21,11 @@ VST3_DIR=""
 UNINSTALL=0
 DRY_RUN=0
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --plugin) PLUGIN="${2:-}"; shift 2 ;;
     --format) FORMAT="${2:-}"; shift 2 ;;
     --user) USER_INSTALL=1; shift ;;
     --clap-dir) CLAP_DIR="${2:-}"; shift 2 ;;
@@ -35,6 +37,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$FORMAT" in both|clap|vst3) ;; *) echo "--format must be both, clap or vst3" >&2; exit 1 ;; esac
+case "$PLUGIN" in
+  all) names=("Speak n Spell Classic" "Speak n Spell") ;;
+  classic) names=("Speak n Spell Classic") ;;
+  speak-n-spell) names=("Speak n Spell") ;;
+  *) echo "--plugin must be all, classic or speak-n-spell" >&2; exit 1 ;;
+esac
 
 case "$(uname -s)" in
   Darwin)
@@ -54,10 +62,13 @@ CLAP_DIR="${CLAP_DIR:-$default_clap}"
 VST3_DIR="${VST3_DIR:-$default_vst3}"
 
 items=()
-if [ "$FORMAT" != vst3 ]; then items+=("$CLAP_DIR|$NAME.clap"); fi
-if [ "$FORMAT" != clap ]; then items+=("$VST3_DIR|$NAME.vst3"); fi
+for name in "${names[@]}"; do
+  if [ "$FORMAT" != vst3 ]; then items+=("$CLAP_DIR|$name.clap"); fi
+  if [ "$FORMAT" != clap ]; then items+=("$VST3_DIR|$name.vst3"); fi
+done
 
-if [ "$UNINSTALL" = 1 ]; then echo "Removing $NAME"; else echo "Installing $NAME"; fi
+label="${names[0]}"; if [ "${#names[@]}" -gt 1 ]; then label="$label and ${names[1]}"; fi
+if [ "$UNINSTALL" = 1 ]; then echo "Removing $label"; else echo "Installing $label"; fi
 for it in "${items[@]}"; do echo "  ${it%%|*}/${it#*|}"; done
 if [ "$DRY_RUN" = 1 ]; then echo "Dry run: nothing changed."; exit 0; fi
 
@@ -69,7 +80,7 @@ for d in "$here" "$here/target/bundled"; do
   done
 done
 if [ "$UNINSTALL" = 0 ] && [ -z "$src" ]; then
-  echo "Could not find the plugin. Build it first: cargo xtask bundle speak_n_spell --release" >&2
+  echo "Could not find the plugins. Build them first: cargo xtask bundle -p speak_n_spell_classic -p speak_n_spell --release" >&2
   exit 1
 fi
 
