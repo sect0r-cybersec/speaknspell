@@ -32,8 +32,6 @@ pub struct Vocabulary {
     pub phrases: Vec<u16>,
     /// All words, sorted by spelling for binary search.
     pub words: Vec<Word>,
-    /// The ROM's four word lists, in ROM order, as indices into `words`.
-    pub lists: Vec<Vec<usize>>,
 }
 
 #[derive(Debug)]
@@ -51,7 +49,40 @@ impl std::fmt::Display for VsmError {
     }
 }
 
+/// Words whose first letters fall in one alphabetical range, e.g. "A–C".
+pub struct WordGroup {
+    pub label: String,
+    /// Indices into `Vocabulary::words`, alphabetical.
+    pub words: Vec<usize>,
+}
+
 impl Vocabulary {
+    /// Split the alphabetical word list into consecutive first-letter ranges of at most `cap`
+    /// words each (a single letter with more than `cap` words gets a group of its own).
+    pub fn alpha_groups(&self, cap: usize) -> Vec<WordGroup> {
+        let mut groups: Vec<(u8, u8, Vec<usize>)> = Vec::new();
+        let mut i = 0;
+        while i < self.words.len() {
+            let letter = self.words[i].spelling[0];
+            let end = self.words[i..].iter().position(|w| w.spelling[0] != letter).map_or(self.words.len(), |n| i + n);
+            match groups.last_mut() {
+                Some(g) if g.2.len() + (end - i) <= cap => {
+                    g.1 = letter;
+                    g.2.extend(i..end);
+                }
+                _ => groups.push((letter, letter, (i..end).collect())),
+            }
+            i = end;
+        }
+        groups
+            .into_iter()
+            .map(|(a, b, words)| WordGroup {
+                label: if a == b { (a as char).to_string() } else { format!("{}\u{2013}{}", a as char, b as char) },
+                words,
+            })
+            .collect()
+    }
+
     pub fn parse(rom: Vec<u8>) -> Result<Self, VsmError> {
         if rom.len() != ROM_SIZE {
             return Err(VsmError::WrongSize(rom.len()));
@@ -66,7 +97,6 @@ impl Vocabulary {
         phrases.extend_from_slice(&EXTRA_PHRASES);
 
         let mut words = Vec::new();
-        let mut list_spellings: Vec<Vec<Vec<u8>>> = vec![Vec::new(); 4];
         for level in 0..4 {
             let count = rom[level] as usize;
             let table = w(4 + 2 * level) as usize;
@@ -89,23 +119,13 @@ impl Vocabulary {
                 if addr == 1 || addr as usize >= ROM_SIZE {
                     return Err(VsmError::Malformed("bad speech pointer"));
                 }
-                list_spellings[level].push(spelling.clone());
                 words.push(Word { spelling, addr });
             }
         }
         words.sort_by(|a, b| a.spelling.cmp(&b.spelling));
         words.dedup_by(|a, b| a.spelling == b.spelling);
 
-        let lists = list_spellings
-            .iter()
-            .map(|l| {
-                l.iter()
-                    .filter_map(|sp| words.binary_search_by(|w| w.spelling.cmp(sp)).ok())
-                    .collect()
-            })
-            .collect();
-
-        Ok(Self { rom, letters, phrases, words, lists })
+        Ok(Self { rom, letters, phrases, words })
     }
 
     /// Case-insensitive lookup without allocating (safe on the audio thread).
@@ -133,9 +153,11 @@ mod tests {
         assert_eq!(v.phrases.len(), 39);
         assert_eq!(v.find_word(b"colour"), Some(0x1966));
         assert_eq!(v.find_word(b"COLOR"), None);
-        let sizes: Vec<usize> = v.lists.iter().map(|l| l.len()).collect();
-        assert_eq!(sizes, vec![54, 54, 64, 64]);
-        assert_eq!(v.words[v.lists[0][0]].spelling, b"COLOUR");
-        assert_eq!(v.words[v.lists[3][63]].spelling, b"YACHT");
+        let groups: Vec<(String, usize)> = v.alpha_groups(48).into_iter().map(|g| (g.label, g.words.len())).collect();
+        let expect: Vec<(String, usize)> = [("A\u{2013}C", 43), ("D\u{2013}I", 48), ("J\u{2013}O", 36), ("P\u{2013}R", 31), ("S\u{2013}T", 48), ("U\u{2013}Z", 30)]
+            .iter()
+            .map(|(l, n)| (l.to_string(), *n))
+            .collect();
+        assert_eq!(groups, expect);
     }
 }
