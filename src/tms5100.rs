@@ -12,9 +12,9 @@
 /// Native output rate: 640 kHz master clock / 80.
 pub const CHIP_RATE: f32 = 8000.0;
 
-const KBITS: [u32; 10] = [5, 5, 4, 4, 4, 4, 4, 3, 3, 3];
-const ENERGY: [i32; 16] = [0, 0, 1, 1, 2, 3, 5, 7, 10, 15, 21, 30, 43, 61, 86, 0];
-const PITCH: [i32; 32] = [
+pub(crate) const KBITS: [u32; 10] = [5, 5, 4, 4, 4, 4, 4, 3, 3, 3];
+pub(crate) const ENERGY: [i32; 16] = [0, 0, 1, 1, 2, 3, 5, 7, 10, 15, 21, 30, 43, 61, 86, 0];
+pub(crate) const PITCH: [i32; 32] = [
     0, 41, 43, 45, 47, 49, 51, 53, 55, 58, 60, 63, 66, 70, 73, 76, 79, 83, 87, 90, 94, 99, 103,
     107, 112, 118, 123, 129, 134, 140, 147, 153,
 ];
@@ -44,7 +44,7 @@ const K7: [i32; 16] = [
 const K8: [i32; 8] = [-218, -133, -38, 59, 152, 235, 305, 361];
 const K9: [i32; 8] = [-226, -157, -82, -3, 76, 151, 220, 280];
 const K10: [i32; 8] = [-179, -122, -61, 1, 62, 123, 179, 231];
-const CHIRP: [u8; 52] = [
+pub(crate) const CHIRP: [u8; 52] = [
     0x00, 0x2a, 0xd4, 0x32, 0xb2, 0x12, 0x25, 0x14, 0x02, 0xe1, 0xc5, 0x02, 0x5f, 0x5a, 0x05, 0x0f,
     0x26, 0xfc, 0xa5, 0xa5, 0xd6, 0xdd, 0xdc, 0xfc, 0x25, 0x2b, 0x22, 0x21, 0x0f, 0xff, 0xf8, 0xee,
     0xed, 0xef, 0xf7, 0xf6, 0xfa, 0x00, 0x03, 0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -54,7 +54,7 @@ const INTERP: [u32; 8] = [0, 3, 3, 3, 2, 2, 1, 1];
 /// Safety stop for corrupt data: 1200 frames = 30 s.
 const MAX_FRAMES: u32 = 1200;
 
-fn ktable(i: usize, idx: usize) -> i32 {
+pub(crate) fn ktable(i: usize, idx: usize) -> i32 {
     match i {
         0 => K1[idx],
         1 => K2[idx],

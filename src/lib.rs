@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 
 mod editor;
+pub mod lpc;
 pub mod rom;
 pub mod speech;
 pub mod tms5100;
